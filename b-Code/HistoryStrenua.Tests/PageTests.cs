@@ -87,6 +87,7 @@ internal static partial class Tests
             "strenua.mymooo.product",
             "strenua.mymooo.insert",
             "strenua.mymooo.remove",
+            "strenua.compago.insert",
             "strenua.dim.thread",
             "strenua.model.new",
             "strenua.model.sketch",

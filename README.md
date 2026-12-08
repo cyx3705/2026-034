@@ -19,7 +19,7 @@ HistoryStrenua 是 HistoryVulcan 的宿主模块，指令域 `strenua`，面向�
 | --- | --- |
 | 编号 | `2026-034` |
 | 角色 | 宿主模块（`kind=module`） |
-| 指令域 | `strenua`（约 90 条） |
+| 指令域 | `strenua`（103 条） |
 | 调用方式 | MCP 工具 / 宿主控制台 / Aurora 页面「PowerSW」（场景 `HistoryStrenua`） |
 | MCP 投影 | `readonly`（见 [`module.manifest.json`](./b-Code/HistoryStrenua/module.manifest.json)） |
 | 目标环境 | SolidWorks 2025 SP5（运行时加载官方 Interop） |
@@ -51,7 +51,7 @@ HistoryStrenua 是 HistoryVulcan 的宿主模块，指令域 `strenua`，面向�
 | `model.delete` | | 按名字删特征（删拉伸连带它的草图） |
 | `model.info` | | 读活动零件：包围盒、体积、材料、特征树、全部孔（按几何认），供摆位与接口核对 |
 | `asm.list` | | 列总装顶层零部件：名字、文件、原点、轴朝向、包围盒、是否固定 |
-| `asm.insert` / `asm.move` | | 按「零件原点落点 `at=` + 三根轴朝向 `axes=X,-Z,Y`」直接写变换摆位，默认固定、不加配合 |
+| `asm.insert` / `asm.move` | | 按「零件原点落点 `at=` + 三根轴朝向 `axes=X,-Z,Y`」直接写变换摆位，默认固定、不加配合；`asm.insert` 现支持 `.SLDPRT` / `.SLDASM` 与 `.STEP` / `.STP`（自动导入并另存进总装目录「标准件」） |
 | `asm.delete` | | 按名字删零部件，不删文件 |
 | `asm.interference` | | 实体干涉检查：每对零部件的干涉体积与包围盒；贴合面不算 |
 
@@ -63,6 +63,12 @@ HistoryStrenua 是 HistoryVulcan 的宿主模块，指令域 `strenua`，面向�
 | `mymooo.product` | 第 2 层：某分类的筛选项、品牌与商品（不碰 SolidWorks） |
 | `mymooo.insert` | 第 3 层：按编码参数选型，选全了下载 3D、另存进总装目录「外购件\料号」、按零件原点插进当前总装；没选全回还缺的参数 |
 | `mymooo.remove` | 按零部件名删顶层零部件；`files=是` 再删「外购件」里不再被引用的文件 |
+
+### Compago 标准件插入（2.1.0）
+
+| 指令 | 用途 |
+| --- | --- |
+| `compago.insert` | 经总线调用 `compago.*` 生成参数化标准件/装配体 STEP，导入并另存进总装目录「标准件」，按零件原点与 `axes=`/`matrix=` 插进当前总装 |
 
 ### 文档与属性
 

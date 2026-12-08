@@ -28,14 +28,14 @@ internal static class AsmComponents
         CommandName: StrenuaIdentity.Domain + ".asm.insert",
         Title: "插入零部件",
         CatalogSummary: "按原点和轴向向总装插入零部件",
-        Summary: "把零件或子装配插进活动总装：零件原点放在 at，三根轴按 axes 朝向，默认固定；可一次插几个同一文件的。",
-        Usage: "「路径」填 .SLDPRT / .SLDASM。「位置」x,y,z（总装 mm，零件原点落点），几个用分号隔开就插几个；"
+        Summary: "把零件、子装配或 STEP 文件插进活动总装：零件原点放在 at，三根轴按 axes 朝向，默认固定；可一次插几个。",
+        Usage: "「路径」填 .SLDPRT / .SLDASM / .STEP / .STP（STEP 会先导入并另存进总装旁「标准件」目录）。「位置」x,y,z（总装 mm，零件原点落点），几个用分号隔开就插几个；"
                + "「朝向」零件 x,y,z 轴各朝总装哪根轴，如 X,-Z,Y（默认 X,Y,Z 不转），必须右手系；fix=否 不固定。"
                + "也可以直接给「矩阵」代替位置和朝向：12 个数（零件 x、y、z 轴在总装里的方向各 3 个 + 原点 mm，同零部件列表的 matrix）或 4×4 按行 16 个数，几个用分号隔开。",
         Run: QuickCommand.Unbound,
         Parameters:
         [
-            new QuickParameter("path", "路径", "零件 / 子装配完整路径", true),
+            new QuickParameter("path", "路径", "零件 / 子装配 / STEP 完整路径", true),
             new QuickParameter("at", "位置", "x,y,z（总装 mm），分号隔开插几个；给了矩阵就不写", false, 1),
             new QuickParameter("axes", "朝向", "零件 x,y,z 轴朝向，如 X,-Z,Y；省略不转", false, 1),
             new QuickParameter("fix", "固定", "是（默认）/ 否", false, 1),
@@ -45,25 +45,22 @@ internal static class AsmComponents
         Bind: arguments =>
         {
             var path = QuickArgs.Name(arguments, "path");
-            var type = Path.GetExtension(path).ToUpperInvariant() switch
-            {
-                ".SLDPRT" => SwConst.DocumentPart,
-                ".SLDASM" => SwConst.DocumentAssembly,
-                _ => throw new QuickArgumentException($"path={path} 要以 .SLDPRT 或 .SLDASM 结尾。"),
-            };
+            var isStep = CompagoRules.IsStepFile(path);
+            if (!isStep && Path.GetExtension(path).ToUpperInvariant() is not (".SLDPRT" or ".SLDASM"))
+                throw new QuickArgumentException($"path={path} 要以 .SLDPRT、.SLDASM、.STEP 或 .STP 结尾。");
             var fix = QuickArgs.Optional(arguments, "fix") is null || QuickArgs.Flag(arguments, "fix");
             if (QuickArgs.Optional(arguments, "matrix") is { } matrix)
             {
                 if (QuickArgs.Optional(arguments, "at") is not null || QuickArgs.Optional(arguments, "axes") is not null)
                     throw new QuickArgumentException("给了 matrix= 就不要再写 at= / axes=。");
                 var frames = Split(matrix).Select(ModelSpec.Matrix).ToList();
-                return context => Insert(context, path, type, frames, fix);
+                return context => Insert(context, path, isStep, frames, fix);
             }
 
             var axes = ModelSpec.Axes(QuickArgs.Optional(arguments, "axes") ?? "X,Y,Z");
             var points = Split(QuickArgs.Optional(arguments, "at") ?? throw new QuickArgumentException("要给 at=（位置）或 matrix=（矩阵）。"))
                 .Select(text => (axes, ModelSpec.Point(text, "at"))).ToList();
-            return context => Insert(context, path, type, points, fix);
+            return context => Insert(context, path, isStep, points, fix);
         },
         SelfReport: true);
 
@@ -153,8 +150,6 @@ internal static class AsmComponents
             : QuickOutcome.Fail($"保存总装：没存上 {path}（错误码 {args[1]}、警告 {args[2]}）。");
     }
 
-    private const int OpenSilent = 1;
-
     private static QuickOutcome List(QuickCommandContext context)
     {
         var api = context.Api;
@@ -186,42 +181,35 @@ internal static class AsmComponents
 
     private static IEnumerable<string> Split(string text) => text.Split([';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private static QuickOutcome Insert(QuickCommandContext context, string path, int type, IReadOnlyList<(double[,] Axes, (double X, double Y, double Z) Origin)> points, bool fix)
+    private static QuickOutcome Insert(QuickCommandContext context, string path, bool isStep, IReadOnlyList<(double[,] Axes, (double X, double Y, double Z) Origin)> points, bool fix)
     {
-        var api = context.Api;
-        var application = context.Session.Application;
-        var assembly = ModelAccess.ActiveAssembly(context);
         if (!File.Exists(path))
             return QuickOutcome.Fail($"插入零部件：文件不存在 {path}。");
-        var assemblyTitle = api.CallString(assembly, "IModelDoc2", "GetTitle");
-        // AddComponent5 要求零件已在内存里：先开（已开着就是切过去），再切回总装插；插完关掉零件窗口（被总装引用，仍在内存）。
-        object?[] open = [path, type, OpenSilent, string.Empty, 0, 0];
-        var model = api.Call(application, "ISldWorks", "OpenDoc6", open) ?? throw new QuickCommandException($"SolidWorks 没打开 {path}（错误码 {open[4]}）。");
-        var modelTitle = api.CallString(model, "IModelDoc2", "GetTitle");
-        var visible = api.CallBool(model, "IModelDoc2", "get_Visible");
-        api.Call(application, "ISldWorks", "ActivateDoc3", assemblyTitle, false, 1, 0);
-        var names = new List<string>();
-        try
+
+        object assembly;
+        var insertPath = path;
+        if (isStep)
         {
-            foreach (var (axes, point) in points)
-            {
-                context.Cancellation.ThrowIfCancellationRequested();
-                var component = api.Call(assembly, "IAssemblyDoc", "AddComponent5", path, 0, string.Empty, false, string.Empty, 0.0, 0.0, 0.0);
-                if (component is null)
-                    break;
-                ModelAccess.Place(context, assembly, component, axes, point, fix);
-                names.Add($"{api.CallString(component, "IComponent2", "get_Name2")} 原点{ModelAccess.Format(ModelAccess.Frame(api, component).Origin)}");
-            }
+            var (savedAssembly, dir, _) = StepImport.SavedAssembly(context, "插入 STEP 零部件");
+            assembly = savedAssembly;
+            var folder = Path.Combine(dir, CompagoRules.Folder);
+            var stem = CompagoRules.CleanStepStem(path);
+            var existing = StepImport.Existing(folder, stem);
+            var stale = existing is not null
+                        && (StepImport.Broken(context.Api, context.Session.Application, existing)
+                            || File.GetLastWriteTimeUtc(path) > File.GetLastWriteTimeUtc(existing));
+            insertPath = existing is not null && !stale
+                ? existing
+                : StepImport.ImportStep(context, path, folder, stem);
         }
-        finally
+        else
         {
-            if (visible && !ReferenceEquals(model, assembly))
-                api.CallForCleanup(application, "ISldWorks", "CloseDoc", modelTitle);
-            api.CallForCleanup(application, "ISldWorks", "ActivateDoc3", assemblyTitle, false, 1, 0);
+            assembly = ModelAccess.ActiveAssembly(context);
         }
 
-        api.Call(assembly, "IModelDoc2", "EditRebuild3");
-        var text = $"插入零部件：{Path.GetFileName(path)} 插了 {names.Count}/{points.Count} 个，轴 {string.Join(" / ", points.Select(p => ModelSpec.AxesText(p.Axes)).Distinct())}{(fix ? "，已固定" : string.Empty)}（总装没存）：{string.Join("；", names)}。";
+        var placed = StepImport.InsertComponents(context, assembly, insertPath, points, fix);
+        var names = placed.Select(item => $"{item.Name} 原点{ModelAccess.Format(item.Origin)}").ToList();
+        var text = $"插入零部件：{Path.GetFileName(insertPath)} 插了 {names.Count}/{points.Count} 个，轴 {string.Join(" / ", points.Select(p => ModelSpec.AxesText(p.Axes)).Distinct())}{(fix ? "，已固定" : string.Empty)}（总装没存）：{string.Join("；", names)}。";
         return names.Count == points.Count ? QuickOutcome.Ok(text) : QuickOutcome.Fail(text + " 余下的 SolidWorks 没插进去。");
     }
 

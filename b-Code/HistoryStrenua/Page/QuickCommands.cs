@@ -66,6 +66,7 @@ internal static class QuickCommands
         PartProperties.WriteCommand,
         MymoooInsert.Command,
         MymoooRemove.Command,
+        CompagoInsert.Command,
         ModelSketch.NewCommand,
         ModelSketch.SketchCommand,
         ModelFeature.ExtrudeCommand,

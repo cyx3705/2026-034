@@ -77,7 +77,7 @@ internal static class MymoooParts
 
     /// <summary>外购件里已有的同料号文件（零件或装配体）。</summary>
     public static string? Existing(string folder, string name)
-        => new[] { ".SLDPRT", ".SLDASM" }.Select(extension => Path.Combine(folder, name + extension)).FirstOrDefault(File.Exists);
+        => StepImport.Existing(folder, name);
 
     /// <summary>
     /// 1.37.0 导入的装配体：3D Interconnect 开着时导入件是「链接到 STP」的，另存出来的总装只引用 SolidWorks 临时目录 <c>swx&lt;进程号&gt;\IC~~</c> 里的缓存，
@@ -85,14 +85,7 @@ internal static class MymoooParts
     /// （不按「在临时目录下」判：工程本身可能就放在 %TEMP% 里）。
     /// </summary>
     public static bool Broken(SolidWorksApi api, object application, string path)
-        => path.EndsWith(".SLDASM", StringComparison.OrdinalIgnoreCase)
-           && api.CallArray(application, "ISldWorks", "GetDocumentDependencies2", path, false, true, false)
-               .OfType<string>()
-               .Any(reference => reference.Contains(@"\IC~~\", StringComparison.OrdinalIgnoreCase));
-
-    // swUserPreferenceToggle_e
-    private const int Enable3DInterconnect = 691;
-    private const int AlwaysUseDefaultTemplates = 111;
+        => StepImport.Broken(api, application, path);
 
     /// <summary>
     /// 下载 STP 到临时目录，导入后另存进外购件。装配体的每个零件、子装配也另存成真文件，放「外购件\料号\」。
@@ -103,11 +96,7 @@ internal static class MymoooParts
     /// </remarks>
     public static string Fetch(QuickCommandContext context, long productId, string number, string folder, string name)
     {
-        var api = context.Api;
-        var application = context.Session.Application;
         var temp = Path.Combine(Path.GetTempPath(), "HistoryStrenua-mymooo", Guid.NewGuid().ToString("N"));
-        var interconnect = api.CallBool(application, "ISldWorks", "GetUserPreferenceToggle", Enable3DInterconnect);
-        var defaults = api.CallBool(application, "ISldWorks", "GetUserPreferenceToggle", AlwaysUseDefaultTemplates);
         try
         {
             context.Report("下载 3D");
@@ -115,37 +104,10 @@ internal static class MymoooParts
             if (!Path.GetExtension(step).StartsWith(".ST", StringComparison.OrdinalIgnoreCase))
                 throw new QuickCommandException($"蚂蚁工场给的 3D 是 {Path.GetFileName(step)}，这版只接 STP。");
 
-            context.Report("导入 STP");
-            api.Call(application, "ISldWorks", "SetUserPreferenceToggle", Enable3DInterconnect, false);
-            api.Call(application, "ISldWorks", "SetUserPreferenceToggle", AlwaysUseDefaultTemplates, true);
-            var importData = api.Call(application, "ISldWorks", "GetImportFileData", step);
-            object?[] load = [step, "r", importData, 0];
-            var document = api.Call(application, "ISldWorks", "LoadFile4", load)
-                           ?? throw new QuickCommandException($"SolidWorks 导入 STP 没成（错误码 {load[3]}）。");
-            try
-            {
-                Directory.CreateDirectory(folder);
-                var isAssembly = api.CallInt(document, "IModelDoc2", "GetType") == SwConst.DocumentAssembly;
-                if (isAssembly)
-                {
-                    context.Report("另存零件");
-                    SaveChildren(context, document, Path.Combine(folder, name));
-                }
-
-                var path = Path.Combine(folder, name + (isAssembly ? ".SLDASM" : ".SLDPRT"));
-                SaveAs(api, document, path);
-                return path;
-            }
-            finally
-            {
-                // 另存后标题变成新文件名，关的时候现读。
-                api.CallForCleanup(application, "ISldWorks", "CloseDoc", api.CallString(document, "IModelDoc2", "GetTitle"));
-            }
+            return StepImport.ImportStep(context, step, folder, name, MymoooRules.FileName);
         }
         finally
         {
-            api.CallForCleanup(application, "ISldWorks", "SetUserPreferenceToggle", Enable3DInterconnect, interconnect);
-            api.CallForCleanup(application, "ISldWorks", "SetUserPreferenceToggle", AlwaysUseDefaultTemplates, defaults);
             try
             {
                 Directory.Delete(temp, true);
@@ -155,49 +117,5 @@ internal static class MymoooParts
                 // 临时目录删不掉不影响结果。
             }
         }
-    }
-
-    /// <summary>导入出来的零件、子装配逐个另存到 <paramref name="folder"/>：先最深的一层（零件），再往上，总装引用随之指到新文件。</summary>
-    public static void SaveChildren(QuickCommandContext context, object assembly, string folder)
-    {
-        var api = context.Api;
-        Directory.CreateDirectory(folder);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var children = api.CallArray(assembly, "IAssemblyDoc", "GetComponents", false)
-            .Select(component => (Depth: api.CallString(component, "IComponent2", "get_Name2").Count(c => c == '/'), Model: api.Call(component, "IComponent2", "GetModelDoc2")))
-            .Where(child => child.Model is not null)
-            .OrderByDescending(child => child.Depth)
-            .ToList();
-        foreach (var (_, model) in children)
-        {
-            context.Cancellation.ThrowIfCancellationRequested();
-            var title = api.CallString(model!, "IModelDoc2", "GetTitle");
-            if (!seen.Add(title))
-                continue;
-            var extension = api.CallInt(model!, "IModelDoc2", "GetType") == SwConst.DocumentAssembly ? ".SLDASM" : ".SLDPRT";
-            var stem = MymoooRules.FileName(StripExtensions(title));
-            var file = stem;
-            for (var i = 2; !used.Add(file); i++)
-                file = $"{stem}-{i}";
-            SaveAs(api, model!, Path.Combine(folder, file + extension));
-        }
-    }
-
-    /// <summary>导入件标题常是「XX-PT.STP.SLDPRT」「XX.STEP」，去掉这些扩展名。</summary>
-    public static string StripExtensions(string title)
-    {
-        var stem = title;
-        while (Path.GetExtension(stem).ToUpperInvariant() is ".SLDPRT" or ".SLDASM" or ".STP" or ".STEP")
-            stem = Path.GetFileNameWithoutExtension(stem);
-        return stem.Length > 0 ? stem : title;
-    }
-
-    public static void SaveAs(SolidWorksApi api, object document, string path)
-    {
-        object?[] save = [path, 0, SwConst.SaveSilent, null, 0, 0];
-        var extension = api.Call(document, "IModelDoc2", "get_Extension")!;
-        if (!api.CallBool(extension, "IModelDocExtension", "SaveAs", save) || !File.Exists(path))
-            throw new QuickCommandException($"另存 {path} 没成（错误码 {save[4]}）。");
     }
 }

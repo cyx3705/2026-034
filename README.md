@@ -27,7 +27,7 @@ HistoryStrenua 是 HistoryVulcan 的宿主模块，指令域 `strenua`，面向�
 
 ## AI 怎么用
 
-1. **查说明书**：`diana.docs.catalog` → `diana.docs.read domain=strenua`。参数、例子、回执字段都在注册自描述里（宿主 6.1.0 起没有消费文档），本 README 只列指令做什么。
+1. **查说明书**：列目录用 `vulcan.command.list domain=strenua`，按需查具体参数按点名调 `diana.docs.read command=<完整指令>`。参数、例子、回执字段都在注册自描述里（宿主 6.1.0 起没有消费文档），本 README 只列指令做什么。
 2. **先看后改**：出图前 `model.info` / `asm.list` 读模型；改图前 `check.svg`（图纸读成带编号的 SVG）、`view.list`、`dim.list` 拿到视图名、注解名和边 / 孔编号，再按编号寻址修改。
 3. **大粒度起稿，细粒度修**：`onekey.*` 出初稿（回执末尾带本类修正要点，必须照着修完）→ `dim.*`、`tol.*`、`tech.*`、`view.move` 逐处修 → `check.*` 验收。
 4. **长指令**：经 MCP 调用最多 40 秒先回「还在执行」，指令接着跑；用 `strenua.quick.last` 取完整回执（完成即返回，最多等 40 秒）。

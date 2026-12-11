@@ -23,6 +23,7 @@ internal static partial class Tests
         ("mymooo: bad arguments fail before going online (1.37.0)", TestMymoooBadArguments),
         ("compago: command validation, step path extraction and naming (2.1.0)", TestCompagoRules),
         ("compago: compago.insert parameter binding and rejection (2.1.0)", TestCompagoInsertBinding),
+        ("compago: verify remote STEP download before import", TestCompagoDownload),
         ("asm: asm.insert accepts .step/.stp and rejects unknown formats (2.1.0)", TestAsmInsertStepBinding),
         ("symbols: unicode becomes SolidWorks symbol codes (1.38.0)", TestSymbolTokens),
         ("thread: spec, tap drill and callout lines (1.38.0)", TestThreadSpec),

@@ -19,11 +19,12 @@ internal static partial class CompagoRules
     {
         "ui",
         "render",
+        "export",
     };
 
     /// <summary>
     /// 校验并规范化 Compago 生成指令文本：支持完整 <c>compago.类.方法 …</c> 或省略前缀的 <c>类.方法 …</c>，
-    /// 拒绝换行、非 <c>compago</c> 域或非建模类指令（<c>ui</c>/<c>render</c>）。
+    /// 拒绝换行、非 <c>compago</c> 域或非建模类指令（<c>ui</c>/<c>render</c>/<c>export</c>）。
     /// </summary>
     public static string NormalizeCommand(string raw)
     {

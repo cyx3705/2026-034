@@ -14,7 +14,7 @@ internal static class CompagoInsert
         CommandName: StrenuaIdentity.Domain + ".compago.insert",
         Title: "插入Compago件",
         CatalogSummary: "调用 Compago 生成标准件 STEP 并插入当前总装",
-        Summary: "经总线调用 compago.* 生成标准件/装配体 STEP，另存为 SW 文件放进总装旁「标准件」，按零件原点插进当前总装。",
+        Summary: "经总线调用 compago.* 生成标准件/装配体 STEP，远端生成时自动下载，另存为 SW 文件放进总装旁「标准件」，按零件原点插进当前总装。",
         Usage: "「指令」写要调用的 compago 生成指令，如 compago.transmission.gear type=spur module_mm=2 teeth=24 width_mm=20（可省略 compago. 前缀；参数值含空格或分号时请加引号）。"
                + "「位置」x,y,z（总装 mm，省略为 0,0,0；几个分号隔开），「朝向」如 X,-Z,Y；或用「矩阵」代替；「文件名」指定保存进「标准件」的名字（不写扩展名）；insert=否 只转存不插；refresh=是 忽略缓存重新生成。",
         Run: QuickCommand.Unbound,
@@ -118,12 +118,15 @@ internal static class CompagoInsert
 
         var stepPath = CompagoRules.ExtractStepPath(result.Data, result.Message)
                        ?? throw new QuickCommandException($"Compago 没返回 STEP 路径：{result.Message}");
-        if (!File.Exists(stepPath))
-            throw new QuickCommandException($"Compago 返回的 STEP 在本机不存在（{stepPath}）；请确保 Compago 在本机运行或通过 strenua.asm.insert 传入本机 STEP 路径。");
-
         var stem = CompagoRules.CachedStem(stepPath, customName, command);
-        var saved = StepImport.ImportStep(context, stepPath, folder, stem);
-        return (saved, broken ? "（旧版导入引用临时目录，已重建覆盖）" : refresh ? "（已重新生成覆盖）" : "（Compago 新生成）");
+        var note = broken ? "（旧版导入引用临时目录，已重建覆盖）" : refresh ? "（已重新生成覆盖）" : "（Compago 新生成）";
+        string Import(string path) => StepImport.ImportStep(context, path, folder, stem);
+        if (File.Exists(stepPath))
+            return (Import(stepPath), note);
+
+        context.Report("从 Compago 节点下载 STEP");
+        var saved = CompagoStepTransfer.DownloadAndUse(stepPath, context.Invoke, context.Cancellation, Import);
+        return (saved, note + "（远端 STEP 已下载并校验）");
     }
 
     private static string? FindCached(string folder, string command, string? customName)
